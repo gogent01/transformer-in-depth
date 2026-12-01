@@ -1,0 +1,27 @@
+[project]
+name = "toy-transformer"
+version = "0.1.0"
+description = "Small, readable decoder-only transformers, built step by step to understand how they work"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "toy_transformer"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# The scripts use one-line methods and "a b c".split() on purpose.
+ignore = ["E701", "SIM905"]

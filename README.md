@@ -1,8 +1,8 @@
 # Transformer in depth
 
 Small decoder-only transformers (the GPT kind), built step by step in readable
-Python to understand how they work. What I learned along the way is in
-[summary.md](summary.md).
+Python to understand how they work. See
+[summary.md](summary.md) for a complete description of transformer architecture and  results of various experiments on it.
 
 ## Setup
 
@@ -13,9 +13,6 @@ uv sync
 ```
 
 ## The four stages
-
-Each script is self-contained, so it can be read top to bottom and compared with
-the one before it. Some code is repeated on purpose.
 
 | Script | What it shows | Runs on |
 |---|---|---|
@@ -31,7 +28,7 @@ uv run python -m toy_transformer.train_scalar --steps 100        # slow
 uv run python -m toy_transformer.train_numpy --end-markers --steps 1500
 ```
 
-Model sizes are constants at the top of each script. `--help` lists the options.
+Model sizes are constants at the top of each script, `--help` lists the options. Each script is self-sufficient.
 
 ## Training, saving and trying prompts
 
@@ -70,5 +67,5 @@ uv run pytest
 uv run ruff check
 ```
 
-They compare backpropagation with numerical gradients, and check that the scalar
+The tests compare backpropagation with numerical gradients, and check that the scalar
 and NumPy versions train identically.

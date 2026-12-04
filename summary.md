@@ -23,6 +23,31 @@ general knowledge, simplified in places.
 10. [Real models](#10-real-models)
 11. [Misconceptions cleared up](#11-misconceptions-cleared-up)
 
+## Notation
+
+Each symbol is also explained where it first appears. Sizes are for one block
+and one attention head, as in our scripts.
+
+| Symbol | Meaning | Size |
+|---|---|---|
+| `D_MODEL` | size of each token's vector (embedding size) | |
+| `D_K` | size of K/V matrix hidden dimension (it can be smaller or larger than that of `D_MODEL`) | |
+| `N_NEURONS` | MLP neurons per block | |
+| `x` | one token's vector | `D_MODEL` |
+| `X` | all token vectors, one row per token | tokens × `D_MODEL` |
+| `W_Q`, `W_K` | learned query and key matrices | `D_MODEL × D_K` |
+| `W_V` | learned value matrix | `D_MODEL × D_MODEL` |
+| Q, K, V | queries, keys and values: `X` times the matrices above | tokens × `D_K` for Q and K, tokens × `D_MODEL` for V |
+| `x_i`, `q_i`, `k_j` | row *i* or *j*: one token's vector, query or key | |
+| `W_O` | learned matrix that mixes the outputs of several heads | `D_MODEL × D_MODEL` |
+| `looks_for`, `writes` | learned MLP matrices, one row per neuron | `N_NEURONS × D_MODEL` |
+| `bias` | learned MLP thresholds, one per neuron | `N_NEURONS` |
+| `γ` (`gamma`) | learned scales in normalization, one per dimension | `D_MODEL` |
+| `W_U` | unembedding matrix: one learned vector per vocabulary token | `D_MODEL` × vocabulary |
+| logits | scores from `W_U`, one per vocabulary token, before softmax | vocabulary |
+| `·` | multiplication. For matrices, the matrix product | |
+| `ᵀ` | transpose: rows become columns | |
+
 ---
 
 ## 1. The whole picture
@@ -36,7 +61,9 @@ general knowledge, simplified in places.
    - **MLP:** each token is processed on its own. Neurons look for patterns, and
      the vectors written by matching neurons are *added* to the token's vector.
 4. After the last block, the vector is normalized and compared with every
-   vocabulary token (`W_U`). Softmax turns the scores into probabilities.
+   vocabulary token by the **unembedding** matrix `W_U`, which holds one learned
+   vector per token. This gives one score per token, called a **logit**. Softmax
+   turns the logits into probabilities.
 5. To generate, take the last token's probabilities, choose a token, append
    it, and repeat.
 
@@ -51,7 +78,9 @@ token ids
 after the last block:  normalize ─ · W_U ─ softmax ─► probabilities
 ```
 
-In code (`train_numpy.py`):
+In the diagram, `x` is one token's vector. The code (`train_numpy.py`) works on
+`X`, which holds all of them, one row per token. `rms_norm` is the normalization
+from section 5, and the `gamma` weights are its learned scales:
 
 ```python
 outputs, weights = attention(rms_norm(X, block["attention_gamma"]), block)
@@ -71,9 +100,11 @@ byte-pair encoding build rare words and typos from smaller pieces, down to singl
 bytes in byte-level versions. Our scripts use a simple word tokenizer, so words
 not in the training text can't be used.
 
-**Embedding.** A lookup table with one vector per vocabulary token. It is part of
-the model, starts random, and is trained together with everything else. A word
-starts with the same vector wherever it appears. Context is added by the blocks.
+**Embedding.** A lookup table with one vector per vocabulary token. Each vector
+has size `D_MODEL`, and it stays the same through all blocks. The table
+is part of the model, starts random, and is trained together with everything
+else. A word starts with the same vector wherever it appears. Context is added by
+the blocks.
 
 **What the numbers mean.** Every token's vector is read by the same matrices, so
 a property must mean the same for all tokens. But it is usually a *direction*
@@ -90,19 +121,26 @@ Q = X · W_Q      what each token looks for
 K = X · W_K      what each token offers to be found by
 V = X · W_V      what each token hands over if attended to
 
-scores  = Q · Kᵀ / √d_k
+scores  = Q · Kᵀ / √D_K
 weights = softmax(scores)       meaning each row sums to 1
 output  = weights · V
 ```
 
+`X` holds the normalized token vectors, one row per token. `W_Q`, `W_K` and `W_V`
+are learned matrices, the same for every token. Q and K have `D_K` columns: the
+size of the space where they are compared. Dividing by `√D_K` keeps the scores at
+a similar scale whatever that size is.
+
 Multiplying by `W_Q`, `W_K` and `W_V` happens within one token. Tokens meet in
-exactly two places: the dot product `q_i · k_j`, and the weighted sum of V's.
+exactly two places: the dot product `q_i · k_j` (row *i* of Q, the query of token
+*i*, with row *j* of K), and the weighted sum of V's.
 
 **Causal mask.** Token *i* sees itself and earlier tokens only. The scalar scripts
 use `range(i + 1)`. The NumPy version adds -1e9 to the scores above the diagonal,
 so softmax gives them zero weight.
 
-**All properties against all.** Writing out the dot product gives
+**All properties against all.** Writing out the dot product, with `x_i` as row *i*
+of `X`, gives
 
 ```
 q_i · k_j = x_i · (W_Q · W_Kᵀ) · x_jᵀ
@@ -111,13 +149,14 @@ q_i · k_j = x_i · (W_Q · W_Kᵀ) · x_jᵀ
 The matrix in the middle is a `D_MODEL × D_MODEL` table: if the reader has
 property A and the other token has property B, how much does the score change?
 
-**`D_K`** is the size of the space where Q and K are compared. It need not equal
-`D_MODEL`. Each dimension is one matching "question". The table's rank is at most
-`D_K`, so going above `D_MODEL` adds no expressive power.
+**`D_K` is a free choice.** It need not equal `D_MODEL`. Each dimension is one
+matching "question". The table's rank is at most `D_K`, so going above `D_MODEL`
+adds no expressive power.
 
 **Multiple heads.** Several attention operations run side by side, each with
 smaller Q, K and V. The total number of parameters is about the same. What differs
-is the number of softmaxes:
+is the number of softmaxes. Split the dimensions of Q and K into two groups, and
+let `s₁` and `s₂` be the parts of the scores that each group adds up:
 
 ```
 one head:   softmax(s₁ + s₂)               one set of weights for everything
@@ -127,24 +166,27 @@ two heads:  softmax(s₁) and softmax(s₂)    two independent sets
 So one token can take its subject from "cat" and its place from "mat" at the same
 time. A single head would have to blend both with the same weights.
 
-**`W_O`** mixes the joined head outputs, so that each head can write in any
-direction. With a single head whose V is `D_MODEL` wide, `W_V` can absorb it, so
-our scripts omit it.
+**`W_O`** is a learned matrix that mixes the joined head outputs, so that each
+head can write in any direction. With a single head whose V is `D_MODEL` wide,
+`W_V` can absorb it, so our scripts omit it.
 
 ## 4. MLP
 
-Three operations per token, on its normalized vector `x`:
+Three operations per token, on its normalized vector `x`. `looks_for` and
+`writes` are learned `N_NEURONS × D_MODEL` matrices, and `bias` holds one learned
+number per neuron:
 
 ```
-1. matches     = x · looks_forᵀ + bias      D numbers → N numbers
+1. matches     = x · looks_forᵀ + bias      D_MODEL numbers → N_NEURONS numbers
 2. activations = relu(matches)              negative numbers become 0
-3. output      = activations · writes       N numbers → D numbers
+3. output      = activations · writes       N_NEURONS numbers → D_MODEL numbers
 ```
 
 - Row *n* of `looks_for` and `writes` is neuron *n*. A neuron is a soft rule: *if
   the vector matches this pattern, add that vector, in proportion to the match*.
 - The bias sets the threshold.
-- Parameters: `2·N·D + N`. Multiplications per token: `2·N·D`.
+- Parameters: `2·N_NEURONS·D_MODEL + N_NEURONS`. Multiplications per token:
+  `2·N_NEURONS·D_MODEL`.
 - Step 2 is the only nonlinear one. Without it, steps 1 and 3 would collapse into
   a single linear step.
 
@@ -183,7 +225,7 @@ RMSNorm(x) = γ * x / sqrt(mean(x²))        γ is learned, one number per dimen
 result is added to the **unnormalized** vector (*pre-norm*). Since the stream is
 never normalized along the way, one last normalization comes before `W_U`.
 
-## 6. Worked example: "the cat sat"
+## 6. Example: "the cat sat"
 
 From `forward.py`, with hand-picked weights and dimensions `[noun, verb, function
 word]`. This is the path of "sat" **[measured]**:
@@ -228,7 +270,7 @@ only builds its own token's output. Our scripts recompute everything.
 | Method | What it does |
 |---|---|
 | Temperature 0 (greedy) | takes the likeliest token. Can loop and can miss a better sequence |
-| Temperature *T* | draws with weights `p^(1/T)`. Below 1 sharpens, above 1 evens out |
+| Temperature *T* | draws with weights `p^(1/T)`, where `p` is each token's probability. Below 1 sharpens, above 1 evens out |
 | Top-k | draws only from the *k* likeliest tokens |
 | Top-p | draws from the likeliest tokens until they reach probability *p*. Adapts to how sure the model is |
 
@@ -259,7 +301,8 @@ For matrices `C = A · B`: `A.grad += C.grad · Bᵀ` and `B.grad += Aᵀ · C.g
 NumPy stretches a small array, its gradient is summed over all its uses
 (`undo_broadcast`).
 
-**Adam** improves on plain gradient descent by keeping two averages per parameter:
+**Adam** improves on plain gradient descent by keeping two averages per parameter.
+For a parameter `w` with gradient `g`, and a learning rate (base step size) `lr`:
 
 ```
 m = 0.9   · m + 0.1   · g        direction
@@ -315,12 +358,12 @@ part. Full tables: [results/amphibia.md](results/amphibia.md), reproduced with
 
 | Model | Parameters | Step 100 | Step 800 | Last step |
 |---|---|---|---|---|
-| D=8, 2 blocks, 16 neurons | 16,168 | 5.69 / 6.35 | 3.38 / 7.91 | 1.53 / 19.34 |
-| D=24, 4 blocks, 16 neurons | 55,864 | 5.03 / 6.59 | 1.25 / 11.99 | 0.26 / 19.76 |
-| D=64, 4 blocks, 128 neurons | 237,376 | 4.50 / 6.57 | 0.27 / 11.09 | 0.15 / 12.94 |
+| `D_MODEL` = 8, 2 blocks, 16 neurons | 16,168 | 5.69 / 6.35 | 3.38 / 7.91 | 1.53 / 19.34 |
+| `D_MODEL` = 24, 4 blocks, 16 neurons | 55,864 | 5.03 / 6.59 | 1.25 / 11.99 | 0.26 / 19.76 |
+| `D_MODEL` = 64, 4 blocks, 128 neurons | 237,376 | 4.50 / 6.57 | 0.27 / 11.09 | 0.15 / 12.94 |
 
-(Last step: 6,000, or 3,000 for the largest. Learning rate 0.01 for D=24, else
-0.003. Batch 4 for D=24, else 8.)
+(Last step: 6,000, or 3,000 for the largest. Learning rate 0.01 for `D_MODEL` = 24, else
+0.003. Batch 4 for `D_MODEL` = 24, else 8.)
 
 - No run beat simple word counting on unseen text at any step measured. The lowest
   unseen loss was 6.32. A falling training loss can look like progress when it isn't.
@@ -329,7 +372,7 @@ part. Full tables: [results/amphibia.md](results/amphibia.md), reproduced with
   word pairs don't either. The split also puts a different section of the article
   in the unseen part, so it is a harsh test.
 
-**Generation** (D=24 model above, trained on the whole text with end markers for
+**Generation** (`D_MODEL` = 24 model above, trained on the whole text with end markers for
 3,000 steps, 3 training seeds, 8 prompts). *Copied* is the share of four-word
 sequences ending in a generated word that appear in the text, a rough measure.
 
@@ -366,11 +409,18 @@ encoder's output. A decoder-only model puts prompt and output in one sequence.
 | `D_MODEL` | 16,384 | 7,168 | 7,168 | 7,168 |
 | Blocks | 126 | 61 | 61 | 93 |
 | Attention heads | 128 | 128 | 128 | 96 |
-| MLP neurons | 53,248 | 2,048 per expert | 3,072 per expert | 3,072 per expert |
-| Experts used / total | – | 8 / 256 | 6 / 384 | 16 / 896 |
-| Vocabulary | ~128,000 | 129,280 | 129,280 | 163,840 |
+| MLP neurons per block | 53,248 | 526,336 (18,432 used) | 1,182,720 (21,504 used) | 2,758,656 (55,296 used) |
+| Neurons per expert | – | 2,048 | 3,072 | 3,072 |
+| Experts used / total | – | 8 / 256 + 1 shared | 6 / 384 + 1 shared | 16 / 896 + 2 shared |
+| Vocabulary | 128,256 | 129,280 | 129,280 | 163,840 |
+| Embedding table (vocabulary × `D_MODEL`) | ~2.1 billion | ~0.93 billion | ~0.93 billion | ~1.2 billion |
 | Context (max tokens) | ~128,000 | 163,840 | 1,048,576 | 1,048,576 |
 | Total parameters | 405 billion | 671 billion | ~1.6 trillion | ~2.8 trillion |
+
+Shared experts run for every token. The first 3 blocks of DeepSeek-V3 and the
+first block of Kimi K3 have an ordinary MLP instead of experts (18,432 and
+33,792 neurons). All four models also have an output matrix the same size as the
+embedding table.
 
 Sources: [The Llama 3 Herd of Models](https://arxiv.org/pdf/2407.21783), and the
 configuration files of

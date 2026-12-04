@@ -428,6 +428,10 @@ configuration files of
 [DeepSeek-V4-Pro](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/raw/main/config.json) and
 [Kimi K3](https://huggingface.co/moonshotai/Kimi-K3/raw/main/config.json).
 
+**Exercises.** [Calculating parameters, memory and compute](exercises/model_sizes.md)
+from a model's settings: two small models, a mid-size dense model and a
+mixture-of-experts model, with [answers](exercises/model_sizes_answers.md).
+
 **From base model to assistant**
 
 | Stage | Data | Result |

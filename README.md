@@ -60,6 +60,12 @@ a minute on a 14-core machine:
 uv run python experiments/amphibia.py
 ```
 
+## Exercises
+
+[exercises/model_sizes.md](exercises/model_sizes.md) explains how to calculate a
+model's parameters, memory and compute from its settings. Answers are in
+[exercises/model_sizes_answers.md](exercises/model_sizes_answers.md).
+
 ## Tests
 
 ```
